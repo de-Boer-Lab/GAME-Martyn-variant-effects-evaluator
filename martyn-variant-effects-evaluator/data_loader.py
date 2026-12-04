@@ -144,9 +144,6 @@ def create_json_from_tsv(path_to_file, cell_type):
 
     try:
         sequence_dataFrame = pd.read_csv(path_to_file, sep='\t')
-        print(sequence_dataFrame.columns)
-
-        #print(sequence_dataFrame.groupby(['VariantID_h19']).filter(lambda x : (x['gene_symbol'].nunique()==x['gene_symbol'].count())&(x['gene_symbol'].nunique()>1)))
         ref_genes = sequence_dataFrame["gene_symbol"].unique()
 
         variant_counts = sequence_dataFrame['VariantID_h19'].value_counts()
@@ -168,7 +165,6 @@ def create_json_from_tsv(path_to_file, cell_type):
 
         variants_dict = dict(zip(sequence_dataFrame_no_duplicates["VariantID_h19"], sequence_dataFrame_no_duplicates["variant_sequence"]))
         sequence_dict.update(variants_dict)
-        print(len(sequence_dict))
 
         # Define the flanking range (1 million here)
         flank = 1_000_000
@@ -179,14 +175,13 @@ def create_json_from_tsv(path_to_file, cell_type):
             for _, row in reference_gene_sequences.iterrows()
         }
 
-        #Define Prediction ranges based on the gene
+        # Per-variant ranges, precomputed upstream (shifted for indels)
         variant_ranges = {
-            row['VariantID_h19']: prediction_ranges[row['gene_symbol']]
+            row['VariantID_h19']: json.loads(row['prediction_range'])
             for _, row in sequence_dataFrame_no_duplicates.iterrows()
         }
 
         prediction_ranges.update(variant_ranges)
-        print(len(prediction_ranges))
         
         # Define the prediction tasks as a separate variable
         prediction_tasks_str = f"""
@@ -210,10 +205,8 @@ def create_json_from_tsv(path_to_file, cell_type):
             "prediction_ranges": prediction_ranges
         }
         
-        # Convert the dictionary to a JSON string with indentation for readability
-        json_string = json.dumps(evaluator_dict)
-        jsonResult_dict = check_duplicates_from_string(json_string)
-        return jsonResult_dict
+
+        return evaluator_dict
     except (json.JSONDecodeError, 
         DuplicateKeysError) as e:
         # Raise a general ValueError that the main script's handler

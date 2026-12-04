@@ -31,29 +31,36 @@ def calculate_and_save_metrics(cell_type, saved_predictions_path_current, output
             print(f"FATAL: Could not load predictions from {saved_predictions_path_current}. {e}", file=sys.stderr)
             return
 
-        # CHANGE (v1): predictor_name fallback so a missing key doesn't AttributeError on .replace()
-        predictor_name_received = predictions_file_content.get("predictor_name") or "UnknownPredictor"
-        scale_prediction_actual = predictions_file_content['prediction_tasks'][0].get("scale_prediction_actual", None)
+        pearson_r = None
+        try:
+            # CHANGE (v1): predictor_name fallback so a missing key doesn't AttributeError on .replace()
+            predictor_name_received = predictions_file_content.get("predictor_name") or "UnknownPredictor"
+            scale_prediction_actual = predictions_file_content['prediction_tasks'][0].get("scale_prediction_actual", None)
 
-        predictor_name = predictor_name_received.replace(" ", "_").replace("/", "_")
+            predictor_name = predictor_name_received.replace(" ", "_").replace("/", "_")
 
-        # Get UTC timestamp for predictor_nam
+            #Read in measured values
+            measured_values_path = os.path.join(EVALUATOR_INPUT_PATH, cell_type, f"all_{cell_type}.tsv")
+            print(f"Reading measured values from: {measured_values_path}")
+            pearson_r = calculate_pearson_r(predictions_file_content, measured_values_path, scale_prediction_actual)
+
+            prediction_task_data_onlyinfo = [{k: v for k, v in predictions_file_content["prediction_tasks"][0].items() if k != "predictions"}]
+            # None (disqualified) -> "NaN" string; 0.0 (zero variance) stays 0.0.
+            value_str = "NaN" if pearson_r is None else str(pearson_r)
+
+        except Exception as e:
+            print(f"An unexpected error occurred during evaluation calculations: {e}", file=sys.stderr)
+            import traceback
+            traceback.print_exc()
+            # Fall through with placeholders so the row below is still written.
+            predictor_name = "UnknownPredictor"
+            prediction_task_data_onlyinfo = []
+            value_str = "NaN"
+
+        # Always write a row for this cell type, even if the calculation above failed --
+        # otherwise it vanishes from the summary CSV with no trace.
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S.%f")
-
-        # print(f"Will save predictions to: {correlation_summary_filepath}")
-        
-        #Read in measured values
-        measured_values_path = os.path.join(EVALUATOR_INPUT_PATH, cell_type, f"all_{cell_type}.tsv")
-        print(f"Reading measured values from: {measured_values_path}")
-        pearson_r = calculate_pearson_r(predictions_file_content, measured_values_path, scale_prediction_actual)
-
         description = f"Martyn Variant Effects ({cell_type})"
-        #add code to create the output file
-
-        prediction_task_data_onlyinfo = [{k: v for k, v in predictions_file_content["prediction_tasks"][0].items() if k != "predictions"}]
-        
-        # None (disqualified) -> "NaN" string; 0.0 (zero variance) stays 0.0.
-        value_str = "NaN" if pearson_r is None else str(pearson_r)
 
         evaluation_output = pd.DataFrame([{
             'evaluator_name': EVALUATOR_NAME,
@@ -64,7 +71,7 @@ def calculate_and_save_metrics(cell_type, saved_predictions_path_current, output
             'value': value_str,
             'prediction_task(s)_data': prediction_task_data_onlyinfo
         }])
-        
+
         # Append to the single summary file (header only when new), no index.
         file_exists = os.path.isfile(summary_filepath)
         evaluation_output.to_csv(summary_filepath, mode='a', sep='\t',
@@ -75,7 +82,7 @@ def calculate_and_save_metrics(cell_type, saved_predictions_path_current, output
             print(f"Created new metrics file {summary_filepath}")
     
     except Exception as e:
-        print(f"An unexpected error occurred during evaluation calculations: {e}", file=sys.stderr)
+        print(f"An unexpected error occurred: {e}", file=sys.stderr)
         import traceback
         traceback.print_exc()
 
@@ -118,7 +125,7 @@ def calculate_pearson_r(predictions_content, measured_values_path, scale_predict
 
     measured_values = pd.read_csv(measured_values_path, sep = '\t')
     print(measured_values)
-    
+    # Duplicated variants are repeated measurements; the same prediction is paired
     merged_data = measured_values.merge(predictions_df, how='inner', on='VariantID_h19')
     print(merged_data.shape)
 
